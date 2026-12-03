@@ -14,6 +14,9 @@ public class CustomerOrderController {
     public CustomerOrderController(CustomerOrderService service) { this.service = service; }
 
     @GetMapping public List<CustomerOrderResponse> list() { return service.list(); }
+    @PostMapping public ResponseEntity<CustomerOrderResponse> createPreApproved(@Valid @RequestBody PreApprovedOrderRequest request) {
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED).body(service.createPreApproved(request));
+    }
     @GetMapping("/{id}") public CustomerOrderResponse get(@PathVariable UUID id) { return service.get(id); }
     @PostMapping("/{id}/viewed") public CustomerOrderResponse viewed(@PathVariable UUID id) { return service.viewed(id); }
     @PostMapping("/{id}/conversion/claim") public OrderClaimResponse claim(@PathVariable UUID id) { return service.claim(id); }

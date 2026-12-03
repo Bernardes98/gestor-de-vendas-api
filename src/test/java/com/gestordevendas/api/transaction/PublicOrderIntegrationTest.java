@@ -210,4 +210,49 @@ class PublicOrderIntegrationTest extends BusinessIntegrationTestSupport {
         mvc.perform(delete("/api/orders/{id}", id).header("Authorization", bearer(adminToken)))
             .andExpect(status().isNoContent());
     }
+
+    @Test
+    void sellerPreApprovedOrderKeepsAgreedPriceAndEntersPendingQueue() throws Exception {
+        Client client = createClient("Cliente Pré-aprovado");
+        Product agreed = createProduct("Produto Combinado", new BigDecimal("100.00"), new BigDecimal("156.00"), false);
+        Product standard = createProduct("Produto Tabela", new BigDecimal("10.00"), new BigDecimal("20.00"), false);
+        priceRepository.save(ClientProductPrice.create(company, client, standard, new BigDecimal("18.00")));
+
+        mvc.perform(put("/api/clients/{id}/hidden-products", client.getId())
+                .header("Authorization", bearer(adminToken))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"productIds\":[\"" + agreed.getId() + "\"]}"))
+            .andExpect(status().isNoContent());
+
+        String body = mvc.perform(post("/api/orders")
+                .header("Authorization", bearer(sellerToken))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"clientId\":\"" + client.getId() + "\",\"notes\":\"Pedido pré-aprovado\",\"items\":["
+                    + "{\"productId\":\"" + agreed.getId() + "\",\"quantity\":6,\"unitPrice\":160.00},"
+                    + "{\"productId\":\"" + standard.getId() + "\",\"quantity\":2}]}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.status").value("PENDING"))
+            .andExpect(jsonPath("$.viewedAt").isNotEmpty())
+            .andExpect(jsonPath("$.items[0].unitPrice").value(160.00))
+            .andExpect(jsonPath("$.items[1].unitPrice").value(18.00))
+            .andExpect(jsonPath("$.total").value(996.00))
+            .andReturn().getResponse().getContentAsString();
+        String orderId = json(body).get("id").asText();
+
+        mvc.perform(get("/api/orders").header("Authorization", bearer(adminToken)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].id").value(orderId))
+            .andExpect(jsonPath("$[0].total").value(996.00));
+
+        mvc.perform(post("/api/orders")
+                .header("Authorization", bearer(otherOwnerToken))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"clientId\":\"" + client.getId() + "\",\"items\":[{\"productId\":\"" + standard.getId() + "\",\"quantity\":1}]}"))
+            .andExpect(status().isNotFound());
+
+        mvc.perform(post("/api/orders")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"clientId\":\"" + client.getId() + "\",\"items\":[{\"productId\":\"" + standard.getId() + "\",\"quantity\":1}]}"))
+            .andExpect(status().isUnauthorized());
+    }
 }

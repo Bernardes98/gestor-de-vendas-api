@@ -32,6 +32,8 @@ public class CustomerOrderService {
     private final TenantContextService tenantContextService;
     private final TenantGuard tenantGuard;
     private final AuditService auditService;
+    @org.springframework.beans.factory.annotation.Autowired private PublicOrderService publicOrderService;
+    @org.springframework.beans.factory.annotation.Autowired private com.gestordevendas.api.client.ClientRepository clientRepository;
 
     public CustomerOrderService(CustomerOrderRepository repository, CustomerOrderItemRepository itemRepository,
                                 CustomerOrderLockRepository lockRepository, UserRepository userRepository,
@@ -78,6 +80,17 @@ public class CustomerOrderService {
         CustomerOrder order = require(id, context.companyId());
         if (order.getStatus() == CustomerOrderStatus.PENDENTE) order.markViewed(Instant.now());
         return response(order, context.companyId());
+    }
+
+    @Transactional
+    public CustomerOrderResponse createPreApproved(PreApprovedOrderRequest request) {
+        TenantContext context = currentTenant();
+        var client = clientRepository.findByIdAndCompanyIdAndActiveTrue(request.clientId(), context.companyId())
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "CLIENT_NOT_FOUND", "Cliente não encontrado."));
+        CustomerOrderResponse created = publicOrderService.createPreApproved(client, request);
+        auditService.record("CUSTOMER_ORDER_PRE_APPROVED", context.companyId(), context.userId(), "CUSTOMER_ORDER", created.id(), null,
+            Map.of("clientId", client.getId().toString()));
+        return created;
     }
 
     @Transactional
