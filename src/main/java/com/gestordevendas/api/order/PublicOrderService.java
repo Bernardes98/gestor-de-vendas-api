@@ -211,11 +211,46 @@ public class PublicOrderService {
         ).toList();
     }
 
+    /**
+     * Pedido pré-aprovado criado pelo vendedor. Usa o preço informado em cada item quando houver
+     * (preço combinado na tela de venda); sem ele, aplica as mesmas regras do link do cliente.
+     * Produtos ocultos no link podem ser incluídos, pois quem monta o pedido é o vendedor.
+     */
+    @Transactional
+    public CustomerOrderResponse createPreApproved(Client client, PreApprovedOrderRequest request) {
+        if (request.items().stream().map(PreApprovedOrderRequest.Item::productId).distinct().count() != request.items().size()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "DUPLICATE_PRODUCT", "Produto duplicado no pedido.");
+        }
+        List<PreparedItem> prepared = request.items().stream().map(item -> {
+            PreparedItem base = prepare(client, item.productId(), item.quantity(), true);
+            if (item.unitPrice() == null) return base;
+            BigDecimal price = item.unitPrice().setScale(2, RoundingMode.HALF_UP);
+            return new PreparedItem(base.product(), base.quantity(), price,
+                price.multiply(base.quantity()).setScale(2, RoundingMode.HALF_UP));
+        }).toList();
+        BigDecimal total = prepared.stream().map(PreparedItem::lineTotal).reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2, RoundingMode.HALF_UP);
+        CustomerOrder order = CustomerOrder.create(client.getCompany(), client, request.notes(), total);
+        order.markViewed(java.time.Instant.now());
+        CustomerOrder saved = orderRepository.save(order);
+        List<CustomerOrderItem> items = java.util.stream.IntStream.range(0, prepared.size()).mapToObj(position -> {
+            PreparedItem value = prepared.get(position);
+            return CustomerOrderItem.create(client.getCompany(), saved, value.product(), value.quantity(),
+                value.unitPrice(), value.lineTotal(), position);
+        }).toList();
+        itemRepository.saveAll(items);
+        return response(saved, items);
+    }
+
     private PreparedItem prepare(Client client, PublicOrderRequest.Item request) {
+        return prepare(client, request.productId(), request.quantity(), false);
+    }
+
+    private PreparedItem prepare(Client client, UUID productId, BigDecimal quantity, boolean allowHidden) {
+        PublicOrderRequest.Item request = new PublicOrderRequest.Item(productId, quantity);
         UUID companyId = client.getCompany().getId();
         Product product = productRepository.findByIdAndCompanyIdAndActiveTrue(request.productId(), companyId)
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Produto não encontrado."));
-        if (hiddenRepository.existsByCompanyIdAndClientIdAndProductId(companyId, client.getId(), product.getId())) {
+        if (!allowHidden && hiddenRepository.existsByCompanyIdAndClientIdAndProductId(companyId, client.getId(), product.getId())) {
             throw new ApiException(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", "Produto não encontrado.");
         }
         if (product.isStockControlled() && product.getCurrentStock().compareTo(request.quantity()) < 0) {
