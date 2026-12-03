@@ -112,6 +112,7 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/public/snacks/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/public/orders/**").permitAll()
                 .requestMatchers(HttpMethod.PUT, "/api/public/orders/*/*").permitAll()
+                .requestMatchers(HttpMethod.DELETE, "/api/public/orders/*/*").permitAll()
                 .requestMatchers(HttpMethod.POST,
                     "/api/auth/login",
                     "/api/auth/refresh",
