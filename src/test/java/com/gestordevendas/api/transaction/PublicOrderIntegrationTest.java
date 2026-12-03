@@ -255,4 +255,50 @@ class PublicOrderIntegrationTest extends BusinessIntegrationTestSupport {
                 .content("{\"clientId\":\"" + client.getId() + "\",\"items\":[{\"productId\":\"" + standard.getId() + "\",\"quantity\":1}]}"))
             .andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void clientWithPendingOrderMustEditOrDeleteItBeforeOrderingAgain() throws Exception {
+        Client client = createClient("Cliente Pendente");
+        Product product = createProduct("Produto Pendente", new BigDecimal("5.00"), new BigDecimal("12.00"), false);
+        String token = client.getOrderToken();
+        String itemJson = "{\"items\":[{\"productId\":\"" + product.getId() + "\",\"quantity\":1}]}";
+
+        String firstBody = mvc.perform(post("/api/public/orders/{token}", token)
+                .contentType(MediaType.APPLICATION_JSON).content(itemJson))
+            .andExpect(status().isCreated())
+            .andReturn().getResponse().getContentAsString();
+        String firstId = json(firstBody).get("id").asText();
+
+        mvc.perform(post("/api/public/orders/{token}", token)
+                .contentType(MediaType.APPLICATION_JSON).content(itemJson))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("PENDING_ORDER_EXISTS"));
+
+        mvc.perform(put("/api/public/orders/{token}/{id}", token, firstId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"items\":[{\"productId\":\"" + product.getId() + "\",\"quantity\":3}]}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.total").value(36.00));
+
+        mvc.perform(post("/api/orders/{id}/conversion/claim", firstId).header("Authorization", bearer(sellerToken)))
+            .andExpect(jsonPath("$.claimed").value(true));
+        mvc.perform(delete("/api/public/orders/{token}/{id}", token, firstId))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("ORDER_IN_CONVERSION"));
+        mvc.perform(post("/api/orders/{id}/conversion/release", firstId).header("Authorization", bearer(sellerToken)))
+            .andExpect(status().isNoContent());
+
+        Client other = createClient("Outro Cliente");
+        mvc.perform(delete("/api/public/orders/{token}/{id}", other.getOrderToken(), firstId))
+            .andExpect(status().isNotFound());
+
+        mvc.perform(delete("/api/public/orders/{token}/{id}", token, firstId))
+            .andExpect(status().isNoContent());
+        mvc.perform(get("/api/orders/{id}", firstId).header("Authorization", bearer(adminToken)))
+            .andExpect(status().isNotFound());
+
+        mvc.perform(post("/api/public/orders/{token}", token)
+                .contentType(MediaType.APPLICATION_JSON).content(itemJson))
+            .andExpect(status().isCreated());
+    }
 }

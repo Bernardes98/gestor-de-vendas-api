@@ -38,6 +38,7 @@ public class PublicOrderService {
     private final CustomerOrderItemRepository itemRepository;
     private final SaleItemRepository saleItemRepository;
     @org.springframework.beans.factory.annotation.Autowired private SaleRepository saleRepository;
+    @org.springframework.beans.factory.annotation.Autowired private CustomerOrderLockRepository lockRepository;
     private final ObjectStorage objectStorage;
     private final MailProperties mailProperties;
 
@@ -131,6 +132,10 @@ public class PublicOrderService {
     @Transactional
     public CustomerOrderResponse create(String token, PublicOrderRequest request) {
         Client client = requirePublicClient(token); UUID companyId = client.getCompany().getId();
+        if (orderRepository.existsByCompanyIdAndClientIdAndStatus(companyId, client.getId(), CustomerOrderStatus.PENDENTE)) {
+            throw new ApiException(HttpStatus.CONFLICT, "PENDING_ORDER_EXISTS",
+                "Você já tem um pedido pendente. Edite ou exclua esse pedido para fazer um novo.");
+        }
         if (request.items().stream().map(PublicOrderRequest.Item::productId).distinct().count() != request.items().size()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "DUPLICATE_PRODUCT", "Produto duplicado no pedido.");
         }
@@ -171,6 +176,25 @@ public class PublicOrderService {
         }).toList();
         itemRepository.saveAll(items);
         return response(orderRepository.save(order), items);
+    }
+
+    /** O cliente exclui o próprio pedido enquanto ele ainda está pendente. */
+    @Transactional
+    public void deletePending(String token, UUID orderId) {
+        Client client = requirePublicClient(token);
+        UUID companyId = client.getCompany().getId();
+        CustomerOrder order = orderRepository.findByIdAndCompanyIdAndClientId(orderId, companyId, client.getId())
+            .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", "Pedido não encontrado."));
+        if (order.getStatus() != CustomerOrderStatus.PENDENTE) {
+            throw new ApiException(HttpStatus.CONFLICT, "ORDER_NOT_EDITABLE", "Este pedido não pode mais ser excluído.");
+        }
+        CustomerOrderLock lock = lockRepository.findById(orderId).orElse(null);
+        if (lock != null && !lock.expired(java.time.Instant.now(), java.time.Duration.ofMinutes(10))) {
+            throw new ApiException(HttpStatus.CONFLICT, "ORDER_IN_CONVERSION",
+                "O vendedor já está finalizando este pedido. Ele não pode mais ser excluído.");
+        }
+        if (lock != null) lockRepository.delete(lock);
+        orderRepository.delete(order);
     }
 
     @Transactional(readOnly = true)

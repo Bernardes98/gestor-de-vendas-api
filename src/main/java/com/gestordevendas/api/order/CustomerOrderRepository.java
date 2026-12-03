@@ -20,5 +20,6 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, UU
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from CustomerOrder o where o.id = :id and o.company.id = :companyId")
     Optional<CustomerOrder> findForUpdate(@Param("id") UUID id, @Param("companyId") UUID companyId);
+    boolean existsByCompanyIdAndClientIdAndStatus(UUID companyId, UUID clientId, CustomerOrderStatus status);
     java.util.Optional<CustomerOrder> findByIdAndCompanyIdAndClientId(UUID id, UUID companyId, UUID clientId);
 }
